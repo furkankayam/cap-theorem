@@ -1,0 +1,27 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: ticket-node
+  task:
+    scheduling:
+      pool:
+        size: 3
+
+ticket:
+  node-id: ${NODE_ID:main}
+  role: ${ROLE:MAIN}                    # MAIN | DEALER
+  main-url: ${MAIN_URL:http://localhost:8080}
+  dealers: ${DEALERS:}                  # dealer1=http://dealer1-bb:8080,...
+  public-urls: ${PUBLIC_URLS:main=http://localhost:8080}
+  mode: ${MODE:CP}                      # CP | AP  (başlangıç modu, ana bayi panelinden değişir)
+  rows: ${ROWS:5}
+  cols: ${COLS:10}
+  sync-interval-ms: ${SYNC_INTERVAL_MS:1000}
+  bot-interval-ms: ${BOT_INTERVAL_MS:1200}
+
+logging:
+  level:
+    root: WARN
+    com.caplab: INFO

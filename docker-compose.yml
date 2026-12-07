@@ -1,0 +1,75 @@
+name: ticket-lab
+
+# Tüm node'lar aynı imajdan çıkar; rolü ROLE env'i belirler.
+# Imajı yalnızca main build eder; alt bayiler aynı imajı kullanır.
+x-node: &node
+  image: ticket-lab/ticket-node:latest
+  pull_policy: never
+  restart: "no"
+
+# Ortak ayarlar. MODE'u buradan ya da `MODE=AP docker compose up` ile verebilirsin.
+x-env: &env
+  MODE: ${MODE:-CP}
+  MAIN_URL: http://main-bb:8080
+  DEALERS: dealer1=http://dealer1-bb:8080,dealer2=http://dealer2-bb:8080,dealer3=http://dealer3-bb:8080,dealer4=http://dealer4-bb:8080
+  PUBLIC_URLS: main=http://localhost:8080,dealer1=http://localhost:8081,dealer2=http://localhost:8082,dealer3=http://localhost:8083,dealer4=http://localhost:8084
+
+services:
+  main:
+    <<: *node
+    build: ./ticket-node
+    container_name: main
+    environment: { <<: *env, NODE_ID: main, ROLE: MAIN }
+    ports: ["8080:8080"]
+    networks:
+      edge: {}
+      backbone: { aliases: [main-bb] }
+
+  dealer1:
+    <<: *node
+    container_name: dealer1
+    depends_on: [main]
+    environment: { <<: *env, NODE_ID: dealer1, ROLE: DEALER }
+    ports: ["8081:8080"]
+    networks:
+      edge: {}
+      backbone: { aliases: [dealer1-bb] }
+
+  dealer2:
+    <<: *node
+    container_name: dealer2
+    depends_on: [main]
+    environment: { <<: *env, NODE_ID: dealer2, ROLE: DEALER }
+    ports: ["8082:8080"]
+    networks:
+      edge: {}
+      backbone: { aliases: [dealer2-bb] }
+
+  dealer3:
+    <<: *node
+    container_name: dealer3
+    depends_on: [main]
+    environment: { <<: *env, NODE_ID: dealer3, ROLE: DEALER }
+    ports: ["8083:8080"]
+    networks:
+      edge: {}
+      backbone: { aliases: [dealer3-bb] }
+
+  dealer4:
+    <<: *node
+    container_name: dealer4
+    depends_on: [main]
+    environment: { <<: *env, NODE_ID: dealer4, ROLE: DEALER }
+    ports: ["8084:8080"]
+    networks:
+      edge: {}
+      backbone: { aliases: [dealer4-bb] }
+
+# edge     : tarayıcının ulaştığı ağ (port yayını)
+# backbone : node'lar arası ağ. `docker network disconnect ticket-backbone dealer2`
+#            ile gerçek ağ bölünmesi yaratılır; ekranlar edge üzerinden açık kalır.
+networks:
+  edge:
+    name: ticket-edge
+  backbone:
+    name: ticket-backbone

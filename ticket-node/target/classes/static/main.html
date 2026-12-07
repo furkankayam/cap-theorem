@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <title>Ana Bayi · Gişe</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1><i class="dot" style="background:#8b5cf6"></i> Ana Bayi · Konser Gişesi</h1>
+  <span class="muted">Mod:</span>
+  <div class="seg" id="modeSeg">
+    <button data-mode="CP" title="Tutarlılık öncelikli">CP</button>
+    <button data-mode="AP" title="Erişilebilirlik öncelikli">AP</button>
+  </div>
+  <button class="danger" id="resetBtn">Etkinliği sıfırla</button>
+  <span class="spacer"></span>
+  <a href="monitor.html" target="_blank">İzleme ekranı ↗</a>
+</header>
+
+<main>
+  <div class="card" id="modeExplain"></div>
+
+  <div class="cols">
+    <section class="card">
+      <h2>Salon · resmi defter (source of truth)</h2>
+      <div class="row" style="margin-bottom:10px">
+        <input id="buyer" placeholder="Müşteri adı" value="Gişe müşterisi">
+        <span class="muted">Boş koltuğa tıkla → ana bayiden sat</span>
+      </div>
+      <div class="seats" id="seats"></div>
+      <div class="legend" id="legend"></div>
+      <div class="toast" id="toast" style="margin-top:8px"></div>
+    </section>
+
+    <section style="display:grid;gap:16px;align-content:start">
+      <div class="card">
+        <h2>Alt bayiler</h2>
+        <table id="dealers"></table>
+        <div class="row" style="margin-top:10px">
+          <button class="good" id="botsOn">Tüm bayilerde bot başlat</button>
+          <button id="botsOff">Botları durdur</button>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Metrikler (ana bayi)</h2>
+        <div class="metrics" id="metrics"></div>
+      </div>
+    </section>
+  </div>
+
+  <div class="cols">
+    <section class="card">
+      <h2>Çakışmalar · iade gereken satışlar</h2>
+      <div id="conflicts"></div>
+    </section>
+    <section class="card">
+      <h2>Olay günlüğü</h2>
+      <div class="log" id="log"></div>
+    </section>
+  </div>
+</main>
+
+<script src="common.js"></script>
+<script>
+  const SELF = '';
+  let topology = [];
+  let lastState = null;
+
+  const EXPLAIN = {
+    CP: `<span class="badge CP">CP</span> &nbsp;Her alt bayi satışı <b>ana bayiye sorarak</b> yapar.
+         Bağlantısı kopan bayi satışı <b>reddeder</b>: çift satış imkânsız, ama o bayi hizmet veremez.`,
+    AP: `<span class="badge AP">AP</span> &nbsp;Alt bayi bağlantı kopsa da <b>satmaya devam eder</b>, satışı kuyruğa alır.
+         Bağlantı gelince senkronlar; aynı koltuk iki kez satıldıysa <b>ilk ulaşan kazanır</b>, diğeri iade listesine düşer.`,
+  };
+
+  document.querySelectorAll('#modeSeg button').forEach(b =>
+    b.onclick = () => post(SELF, '/admin/mode', { mode: b.dataset.mode }).then(refresh));
+
+  document.getElementById('resetBtn').onclick = () => {
+    if (confirm('Tüm satışlar ve çakışmalar silinsin mi?')) post(SELF, '/admin/reset').then(refresh);
+  };
+
+  const setBots = enabled => Promise.allSettled(
+    topology.filter(n => n.id !== 'main').map(n => post(n.publicUrl, '/api/bot', { enabled })));
+  document.getElementById('botsOn').onclick = () => setBots(true);
+  document.getElementById('botsOff').onclick = () => setBots(false);
+
+  async function sell(seat) {
+    const buyer = document.getElementById('buyer').value;
+    const r = await post(SELF, '/api/sell', { seatId: seat.id, buyer });
+    const t = document.getElementById('toast');
+    t.className = 'toast ' + r.status;
+    t.textContent = `${STATUS_TR[r.status]} · ${r.message}`;
+    refresh();
+  }
+
+  async function togglePartition(id, blocked) {
+    if (blocked) await del(SELF, '/admin/partition/' + id);
+    else await post(SELF, '/admin/partition/' + id);
+    refresh();
+  }
+
+  function renderDealers(dealers) {
+    const el = document.getElementById('dealers');
+    el.innerHTML = `<tr><th>Bayi</th><th>Ana bayinin gözünden</th><th>Son görülme</th><th></th></tr>` +
+      dealers.map(d => {
+        const alive = d.lastSeenAgoMs !== null && d.lastSeenAgoMs < 3500 && !d.blocked;
+        const status = d.blocked ? '<span class="pill down">partition</span>'
+          : alive ? '<span class="pill up">bağlı</span>' : '<span class="pill down">sessiz</span>';
+        return `<tr>
+          <td><i class="dot" style="background:${colorOf(d.id)}"></i> <a href="${esc(d.publicUrl)}" target="_blank">${esc(d.id)}</a></td>
+          <td>${status}</td>
+          <td class="muted">${fmtAgo(d.lastSeenAgoMs)}</td>
+          <td><button class="small ${d.blocked ? 'good' : 'danger'}" data-id="${esc(d.id)}" data-blocked="${d.blocked}">
+            ${d.blocked ? 'Bağla' : 'Bağlantıyı kes'}</button></td></tr>`;
+      }).join('');
+    el.querySelectorAll('button').forEach(b =>
+      b.onclick = () => togglePartition(b.dataset.id, b.dataset.blocked === 'true'));
+  }
+
+  async function refresh() {
+    const s = await api(SELF, '/api/state');
+    lastState = s;
+    document.querySelectorAll('#modeSeg button').forEach(b =>
+      b.className = b.dataset.mode === s.mode ? 'on-' + s.mode : '');
+    document.getElementById('modeExplain').innerHTML = EXPLAIN[s.mode];
+    renderSeats(document.getElementById('seats'), s.seats, s.cols, { onClick: sell });
+    renderDealers(s.dealers);
+    renderMetrics(document.getElementById('metrics'), s.metrics);
+    renderConflicts(document.getElementById('conflicts'), s.conflicts);
+    renderLog(document.getElementById('log'), s.log);
+  }
+
+  api(SELF, '/api/topology').then(t => {
+    topology = t;
+    renderLegend(document.getElementById('legend'), t.map(n => n.id));
+  });
+  poll(refresh, 1000);
+</script>
+</body>
+</html>

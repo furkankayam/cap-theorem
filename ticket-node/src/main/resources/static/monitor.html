@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <title>İzleme · CAP Lab</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>🔭 İzleme · tüm node'lar yan yana</h1>
+  <span class="muted">Mod:</span>
+  <div class="seg" id="modeSeg">
+    <button data-mode="CP">CP</button>
+    <button data-mode="AP">AP</button>
+  </div>
+  <button class="danger" id="resetBtn">Sıfırla</button>
+  <button class="good" id="botsOn">Botlar ▶</button>
+  <button id="botsOff">Botlar ■</button>
+  <span class="spacer"></span>
+  <span class="muted" id="partitionBar"></span>
+</header>
+
+<main>
+  <div class="stats">
+    <div class="stat" id="stReach"><b>–</b><small>Ulaşılabilir node</small></div>
+    <div class="stat" id="stDiv"><b>–</b><small>Node'lar arasında farklı görünen koltuk</small></div>
+    <div class="stat" id="stDouble"><b>–</b><small>Şu an iki farklı müşteriye ait görünen koltuk</small></div>
+    <div class="stat" id="stConf"><b>–</b><small>Toplam çakışma (iade)</small></div>
+  </div>
+
+  <div class="card muted" style="font-size:13px">
+    Bu ekran <b>dış gözlemcidir</b>: her node'a tarayıcıdan doğrudan bağlanır, yani node'lar arası partition onu etkilemez.
+    <span style="color:var(--warn)">Sarı çerçeve</span> = node'lar bu koltuk için farklı şey söylüyor (eski veri / henüz senkron değil).
+    <span style="color:var(--err)">Kırmızı yanıp sönen</span> = aynı koltuk iki farklı satışa ait görünüyor (çift satış riski).
+  </div>
+
+  <div class="nodes" id="nodes"></div>
+  <div class="legend" id="legend"></div>
+</main>
+
+<script src="common.js"></script>
+<script>
+  const MAIN = '';
+  let topology = [];
+
+  document.querySelectorAll('#modeSeg button').forEach(b =>
+    b.onclick = () => post(MAIN, '/admin/mode', { mode: b.dataset.mode }));
+  document.getElementById('resetBtn').onclick = () => post(MAIN, '/admin/reset');
+  const setBots = enabled => Promise.allSettled(
+    topology.filter(n => n.id !== 'main').map(n => post(n.publicUrl, '/api/bot', { enabled })));
+  document.getElementById('botsOn').onclick = () => setBots(true);
+  document.getElementById('botsOff').onclick = () => setBots(false);
+
+  function computeMarks(states) {
+    const marks = {};
+    let diverged = 0, doubles = 0;
+    const live = states.filter(s => s.ok);
+    if (live.length < 2) return { marks, diverged, doubles };
+    const seatIds = live[0].data.seats.map(s => s.id);
+    const byNode = live.map(s => Object.fromEntries(s.data.seats.map(x => [x.id, x])));
+    for (const id of seatIds) {
+      const views = byNode.map(m => m[id]).filter(Boolean);
+      const keys = new Set(views.map(v => v.status + '|' + (v.saleId || '')));
+      const owners = new Set(views.filter(v => v.status !== 'FREE').map(v => v.saleId));
+      if (owners.size > 1) { marks[id] = 'double'; doubles++; diverged++; }
+      else if (keys.size > 1) { marks[id] = 'diverged'; diverged++; }
+    }
+    return { marks, diverged, doubles };
+  }
+
+  function nodeCard(n, st, marks, mainState) {
+    const card = document.createElement('div');
+    card.className = 'card node-card' + (st.ok ? '' : ' down');
+    const head = document.createElement('div');
+    head.className = 'head';
+
+    if (!st.ok) {
+      head.innerHTML = `<i class="dot" style="background:${colorOf(n.id)}"></i><b>${esc(n.id)}</b>
+        <span class="pill down">ERİŞİLEMİYOR</span>`;
+      card.appendChild(head);
+      card.insertAdjacentHTML('beforeend', `<p class="muted">Container durmuş, donmuş (pause) ya da tarayıcıdan erişilemiyor.<br>${esc(st.error)}</p>`);
+      return card;
+    }
+
+    const s = st.data;
+    let conn = '';
+    let action = '';
+    if (s.role === 'DEALER') {
+      conn = s.mainReachable ? '<span class="pill up">ana bayi bağlı</span>'
+        : '<span class="pill down">' + (s.isolated ? 'partition' : 'ana bayi yok') + '</span>';
+      const blocked = mainState?.dealers?.find(d => d.id === n.id)?.blocked;
+      action = `<button class="small ${blocked ? 'good' : 'danger'}" data-id="${esc(n.id)}" data-blocked="${!!blocked}">${blocked ? 'Bağla' : 'Kes'}</button>`;
+    } else {
+      conn = '<span class="pill up">source of truth</span>';
+    }
+    head.innerHTML = `<i class="dot" style="background:${colorOf(n.id)}"></i>
+      <b><a href="${esc(n.publicUrl)}" target="_blank" style="color:inherit">${esc(n.id)}</a></b>
+      <span class="badge ${s.mode}">${s.mode}</span> ${conn} <span class="spacer" style="flex:1"></span> ${action}`;
+    card.appendChild(head);
+
+    const grid = document.createElement('div');
+    grid.className = 'seats';
+    renderSeats(grid, s.seats, s.cols, { marks, compact: true });
+    card.appendChild(grid);
+
+    const m = s.metrics || {};
+    const pending = s.pending ? s.pending.length : 0;
+    card.insertAdjacentHTML('beforeend', `<div class="row muted" style="margin-top:8px;font-size:12px">
+      kesin ${m.OK ?? 0} · offline ${m.ACCEPTED_OFFLINE ?? 0} · CP red ${m.UNAVAILABLE ?? 0} ·
+      çakışma ${m.CONFLICT ?? 0}${s.role === 'DEALER' ? ` · kuyruk ${pending}` : ''}${s.bot ? ' · 🤖 bot açık' : ''}</div>`);
+
+    card.querySelectorAll('button[data-id]').forEach(b => b.onclick = async () => {
+      if (b.dataset.blocked === 'true') await del(MAIN, '/admin/partition/' + b.dataset.id);
+      else await post(MAIN, '/admin/partition/' + b.dataset.id);
+    });
+    return card;
+  }
+
+  async function refresh() {
+    const states = await Promise.all(topology.map(n =>
+      api(n.publicUrl, '/api/state').then(data => ({ ok: true, data }), e => ({ ok: false, error: e.message }))));
+
+    const mainIdx = topology.findIndex(n => n.id === 'main');
+    const mainState = mainIdx >= 0 && states[mainIdx].ok ? states[mainIdx].data : null;
+    if (mainState) {
+      document.querySelectorAll('#modeSeg button').forEach(b =>
+        b.className = b.dataset.mode === mainState.mode ? 'on-' + mainState.mode : '');
+      const cut = (mainState.dealers || []).filter(d => d.blocked).map(d => d.id);
+      document.getElementById('partitionBar').textContent = cut.length ? 'Partition: ' + cut.join(', ') : 'Partition yok';
+    }
+
+    const { marks, diverged, doubles } = computeMarks(states);
+    const reach = states.filter(s => s.ok).length;
+    const conf = mainState ? mainState.conflicts.length : 0;
+    const set = (id, v, cls) => { const el = document.getElementById(id); el.querySelector('b').textContent = v; el.className = 'stat ' + (cls || ''); };
+    set('stReach', `${reach} / ${topology.length}`, reach < topology.length ? 'warn' : '');
+    set('stDiv', diverged, diverged ? 'warn' : '');
+    set('stDouble', doubles, doubles ? 'bad' : '');
+    set('stConf', conf, conf ? 'bad' : '');
+
+    const nodes = document.getElementById('nodes');
+    nodes.innerHTML = '';
+    topology.forEach((n, i) => nodes.appendChild(nodeCard(n, states[i], marks, mainState)));
+  }
+
+  api(MAIN, '/api/topology').then(t => {
+    topology = t;
+    renderLegend(document.getElementById('legend'), t.map(n => n.id));
+    poll(refresh, 1000);
+  });
+</script>
+</body>
+</html>

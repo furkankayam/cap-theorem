@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <title>Alt Bayi · Gişe</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1><i class="dot" id="selfDot"></i> <span id="title">Alt Bayi</span></h1>
+  <span class="badge" id="modeBadge"></span>
+  <span class="pill" id="conn"></span>
+  <span class="muted" id="sync"></span>
+  <span class="spacer"></span>
+  <button id="botBtn">Bot</button>
+</header>
+
+<main>
+  <div id="banner"></div>
+
+  <div class="cols">
+    <section class="card">
+      <h2>Salon · bu bayinin gördüğü</h2>
+      <div class="row" style="margin-bottom:10px">
+        <input id="buyer" placeholder="Müşteri adı" value="Ayşe">
+        <span class="muted">Boş koltuğa tıkla → sat</span>
+      </div>
+      <div class="seats" id="seats"></div>
+      <div class="legend" id="legend"></div>
+      <div class="toast" id="toast" style="margin-top:8px"></div>
+    </section>
+
+    <section style="display:grid;gap:16px;align-content:start">
+      <div class="card">
+        <h2>Senkron bekleyen satışlar (outbox)</h2>
+        <div id="pending"></div>
+      </div>
+      <div class="card">
+        <h2>Kaybedilen satışlar · müşteriye iade</h2>
+        <div id="conflicts"></div>
+      </div>
+      <div class="card">
+        <h2>Metrikler</h2>
+        <div class="metrics" id="metrics"></div>
+      </div>
+    </section>
+  </div>
+
+  <section class="card">
+    <h2>Olay günlüğü</h2>
+    <div class="log" id="log"></div>
+  </section>
+</main>
+
+<script src="common.js"></script>
+<script>
+  const SELF = '';
+  let bot = false;
+
+  document.getElementById('botBtn').onclick = () => post(SELF, '/api/bot', { enabled: !bot }).then(refresh);
+
+  async function sell(seat) {
+    const buyer = document.getElementById('buyer').value;
+    const t = document.getElementById('toast');
+    try {
+      const r = await post(SELF, '/api/sell', { seatId: seat.id, buyer });
+      t.className = 'toast ' + r.status;
+      t.textContent = `${STATUS_TR[r.status]} · ${r.message}`;
+    } catch (e) {
+      t.className = 'toast UNAVAILABLE';
+      t.textContent = 'İstek başarısız: ' + e.message;
+    }
+    refresh();
+  }
+
+  function renderBanner(s) {
+    const el = document.getElementById('banner');
+    if (s.mainReachable) { el.innerHTML = ''; return; }
+    el.innerHTML = s.mode === 'CP'
+      ? `<div class="banner err">CP · Ana bayiye ulaşılamıyor → SATIŞ KAPALI. Tutarlılık için bu bayi hizmet vermiyor (Availability feda edildi).</div>`
+      : `<div class="banner warn">AP · Ana bayiye ulaşılamıyor → OFFLINE SATIŞ. Satışlar kuyruğa alınıyor, bağlantı gelince çakışma çıkabilir (Consistency feda edildi).</div>`;
+  }
+
+  function renderPending(list) {
+    const el = document.getElementById('pending');
+    el.innerHTML = list.length === 0 ? '<span class="muted">Kuyruk boş</span>'
+      : `<table><tr><th>Koltuk</th><th>Müşteri</th><th>Zaman</th></tr>${
+          list.map(p => `<tr><td><b>${esc(p.seatId)}</b></td><td>${esc(p.buyer)}</td><td class="muted">${fmtTime(p.soldAt)}</td></tr>`).join('')}</table>`;
+  }
+
+  async function refresh() {
+    const s = await api(SELF, '/api/state');
+    document.title = `${s.nodeId} · Gişe`;
+    document.getElementById('title').textContent = `Alt Bayi · ${s.nodeId}`;
+    document.getElementById('selfDot').style.background = colorOf(s.nodeId);
+
+    const badge = document.getElementById('modeBadge');
+    badge.className = 'badge ' + s.mode;
+    badge.textContent = s.mode;
+
+    const conn = document.getElementById('conn');
+    conn.className = 'pill ' + (s.mainReachable ? 'up' : 'down');
+    conn.textContent = s.mainReachable ? 'Ana bayi: bağlı' : (s.isolated ? 'Ana bayi: partition' : 'Ana bayi: ulaşılamıyor');
+    document.getElementById('sync').textContent = 'son senkron: ' + fmtAgo(s.lastSyncAgoMs);
+
+    bot = s.bot;
+    const botBtn = document.getElementById('botBtn');
+    botBtn.textContent = bot ? 'Botu durdur' : 'Otomatik müşteri (bot) başlat';
+    botBtn.className = bot ? 'danger' : 'good';
+
+    renderBanner(s);
+    renderSeats(document.getElementById('seats'), s.seats, s.cols, { onClick: sell });
+    renderPending(s.pending);
+    renderConflicts(document.getElementById('conflicts'), s.conflicts);
+    renderMetrics(document.getElementById('metrics'), s.metrics);
+    renderLog(document.getElementById('log'), s.log);
+  }
+
+  api(SELF, '/api/topology').then(t => renderLegend(document.getElementById('legend'), t.map(n => n.id)));
+  poll(refresh, 1000);
+</script>
+</body>
+</html>

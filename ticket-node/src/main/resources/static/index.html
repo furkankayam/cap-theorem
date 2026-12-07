@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="tr">
+<head><meta charset="utf-8"><title>Gişe</title><link rel="stylesheet" href="style.css"></head>
+<body>
+<main><p class="muted">Yönlendiriliyor…</p></main>
+<script>
+  fetch('/api/info').then(r => r.json())
+    .then(info => location.replace(info.role === 'MAIN' ? 'main.html' : 'dealer.html'))
+    .catch(() => document.querySelector('main').innerHTML = '<p>Node bilgisi alınamadı.</p>');
+</script>
+</body>
+</html>
